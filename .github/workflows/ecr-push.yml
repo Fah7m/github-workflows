@@ -1,1 +1,72 @@
 
+name: ECR Push (reusable)
+
+on:
+  workflow_call:
+    inputs:
+      dockerfile:
+        description: Path to the Dockerfile, from the repo root
+        type: string
+        default: app/Dockerfile
+      context:
+        description: Docker build context directory
+        type: string
+        default: ./app
+    secrets:
+      AWS_ROLE_ARN:
+        required: true
+      AWS_REGION:
+        required: true
+      ECR_REPOSITORY:
+        required: true
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  AWS_ROLE_ARN: ${{ secrets.AWS_ROLE_ARN }}
+  AWS_REGION: ${{ secrets.AWS_REGION }}
+  ECR_REPOSITORY: ${{ secrets.ECR_REPOSITORY }}
+  IMAGE_TAG: ${{ github.sha }}
+  DOCKERFILE: ${{ inputs.dockerfile }}
+  BUILD_CONTEXT: ${{ inputs.context }}
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: OIDC Login to AWS
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ env.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Set URI
+        run: echo "ECR_URI=${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}" >> "$GITHUB_ENV"
+
+      - name: Build and tag Docker image
+        run: docker build -t "$ECR_URI:$IMAGE_TAG" -f "$DOCKERFILE" "$BUILD_CONTEXT"
+
+      - name: Trivy Security Scan
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.ECR_URI }}:${{ env.IMAGE_TAG }}
+          format: 'table'
+          exit-code: '1'
+          vuln-type: 'os,library'
+          ignore-unfixed: true
+          severity: 'CRITICAL,HIGH'
+
+      - name: Push image to Amazon ECR
+        run: docker push "$ECR_URI:$IMAGE_TAG"
+
+      - name: Log image details
+        run: echo "Image pushed to ECR:$ECR_URI:$IMAGE_TAG"
