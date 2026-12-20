@@ -1,0 +1,103 @@
+name: Terragrunt apply and bootstrap script for EKS cluster
+
+on:
+  workflow_call:
+    inputs:
+      env:
+        description: environment to deploy (dev or prod)
+        type: string
+        required: true
+    secrets:
+      AWS_REGION:
+        required: true
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+      
+      - name: Validate env input
+        env:
+          ENV: ${{ inputs.env }}
+        run: |
+          case "$ENV" in dev|prod) ;; *) echo "env must be dev or prod" >&2; exit 1 ;; esac
+
+      - uses: hashicorp/setup-terraform@v4.0.0
+        with:
+          terraform_version: 1.13.3
+          terraform_wrapper: false
+
+      - name: terraform format
+        run: terraform fmt -check -recursive infra/modules/
+      
+      - name: Script check
+        run: |
+          bash -n infra/scripts/*.sh
+          shellcheck infra/scripts/*.sh
+      
+      - name: Checkov
+        uses: bridgecrewio/checkov-action@cff67cf32c09a4d481a096b2b8e0d3ac8ef04f50 #v3.4.15
+        continue-on-error: true
+        with:
+          directory: infra/modules/
+  
+  deploy:
+    needs: scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    environment: ${{ inputs.env }}
+    concurrency:
+      group: terragrunt-${{ inputs.env }}
+      cancel-in-progress: false
+    env:
+      ENV: ${{ inputs.env }}
+      AWS_REGION: ${{ secrets.AWS_REGION }}
+      TG_NON_INTERACTIVE: true
+    defaults:
+      run:
+        working-directory: infra/env/${{ inputs.env }}
+    
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+      
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v4.0.0
+        with:
+          terraform_version: 1.13.3
+          terraform_wrapper: false
+      
+      - name: Setup Terragrunt
+        uses: autero1/action-terragrunt@aefb0a43c4f5503a91fefb307745c4d51c26ed0e #v3.0.2
+        with: 
+          terragrunt-version: v1.1.1
+      
+      - name: Install htpasswd
+        run: sudo apt-get update && sudo apt-get install -y apache2-utils
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_INFRA_ROLE }}
+          aws-region: ${{ secrets.AWS_REGION }}
+          role-duration-seconds: 7200
+
+      - name: Terragrunt validate
+        run: terragrunt run --all validate
+
+      - name: Terragrunt plan
+        run: terragrunt run --all plan 
+
+      - name: Terragrunt apply
+        run: terragrunt run --all apply
+
+      - name: Post deploy script
+        working-directory: .
+        run: bash infra/scripts/post-deploy.sh "$ENV"
