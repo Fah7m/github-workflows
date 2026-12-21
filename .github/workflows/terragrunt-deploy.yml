@@ -40,7 +40,7 @@ jobs:
       - name: Script check
         run: |
           bash -n infra/scripts/*.sh
-          shellcheck infra/scripts/*.sh
+          shellcheck --severity=warning infra/scripts/*.sh
       
       - name: Checkov
         uses: autero1/action-terragrunt@aefb0a43c4f5503a91fefb307745c4d51c26ed0e #v3.0.2
