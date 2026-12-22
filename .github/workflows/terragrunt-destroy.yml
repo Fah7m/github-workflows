@@ -1,0 +1,87 @@
+name: Terragrunt destroy and pre destroy script for EKS cluster
+
+on:
+  workflow_call:
+    inputs:
+      destroy:
+        description: type the env name to confirm destroy (e.g. dev or prod in lower case)
+        type: string
+        required: true
+      env:
+        description: environment to destroy (dev or prod)
+        type: string
+        required: true
+    secrets:
+      AWS_REGION:
+        required: true
+      AWS_INFRA_ROLE:
+        required: false
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+      
+      - name: Validate env input
+        env:
+          ENV: ${{ inputs.env }}
+          DESTROY: ${{ inputs.destroy }}
+        run: |
+          [ "$DESTROY" = "$ENV" ] || { echo "confirm must match env" >&2; exit 1; }
+          case "$ENV" in dev|prod) ;; *) echo "env must be dev or prod" >&2; exit 1 ;; esac
+      
+      - name: Script check
+        run: |
+          bash -n infra/scripts/*.sh
+
+  destroy:
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    environment: ${{ inputs.env }}
+    concurrency:
+      group: terragrunt-${{ inputs.env }}
+      cancel-in-progress: false
+    env:
+      ENV: ${{ inputs.env }}
+      AWS_REGION: ${{ secrets.AWS_REGION }}
+      TG_NON_INTERACTIVE: true
+    defaults:
+      run:
+        working-directory: infra/env/${{ inputs.env }}
+    
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+      
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v4.0.0
+        with:
+          terraform_version: 1.13.3
+          terraform_wrapper: false
+      
+      - name: Setup Terragrunt
+        uses: autero1/action-terragrunt@aefb0a43c4f5503a91fefb307745c4d51c26ed0e #v3.0.2
+        with: 
+          terragrunt-version: v1.1.1
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_INFRA_ROLE }}
+          aws-region: ${{ secrets.AWS_REGION }}
+          role-duration-seconds: 7200
+    
+      - name: Pre Destroy script
+        working-directory: .
+        run: bash infra/scripts/pre-destroy.sh "$ENV"
+
+      - name: Terragrunt destroy
+        run: terragrunt run --all destroy
