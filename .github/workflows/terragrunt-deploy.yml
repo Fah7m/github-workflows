@@ -81,6 +81,11 @@ jobs:
       - name: Install htpasswd
         run: sudo apt-get update && sudo apt-get install -y apache2-utils
 
+      - name: Check role secret
+        env:
+          ROLE: ${{ secrets.AWS_INFRA_ROLE }}
+        run: '[ -n "$ROLE" ] && echo "role secret present" || echo "role secret EMPTY"'
+        
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v6
         with:
