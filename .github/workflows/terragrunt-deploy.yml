@@ -42,11 +42,9 @@ jobs:
           bash -n infra/scripts/*.sh
           
       - name: Checkov
-        continue-on-error: true
-        run: |
-          python3 -m venv "$RUNNER_TEMP/checkov"
-          "$RUNNER_TEMP/checkov/bin/pip" install checkov==<version>
-          "$RUNNER_TEMP/checkov/bin/checkov" -d infra/modules/
+        uses: bridgecrewio/checkov-action@v12
+        with:
+          directory: infra/modules/
   
   deploy:
     needs: scan
